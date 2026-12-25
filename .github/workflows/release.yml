@@ -24,7 +24,7 @@ jobs:
       - name: Testler (Linux)
         run: |
           cd server && go vet ./... && go test ./...
-          cd ../client && go test ./...
+          cd ../client && go test $(go list ./... | grep -v /thirdparty/)
 
       - name: Sürümleri yayınla
         uses: softprops/action-gh-release@v2
