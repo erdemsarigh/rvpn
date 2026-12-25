@@ -1,0 +1,32 @@
+name: ci
+
+on:
+  push:
+    branches: ['*']
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: Server — vet + test
+        run: cd server && go vet ./... && go test ./...
+
+      - name: Client — vet + test
+        run: cd client && go vet ./... && go test ./...
+
+      - name: Windows derleme kontrolü
+        run: |
+          cd server && GOOS=windows GOARCH=amd64 go build -o /dev/null .
+          cd ../client && GOOS=windows GOARCH=amd64 go build -o /dev/null .
+
+      - name: Linux derleme kontrolü (amd64 + arm64)
+        run: |
+          cd server && GOOS=linux GOARCH=amd64 go build -o /dev/null . && GOOS=linux GOARCH=arm64 go build -o /dev/null .
+          cd ../client && GOOS=linux GOARCH=amd64 go build -o /dev/null . && GOOS=linux GOARCH=arm64 go build -o /dev/null .
