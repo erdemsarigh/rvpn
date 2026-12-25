@@ -1,0 +1,34 @@
+name: release
+
+# v* etiketi push'lanınca tüm platformlar için derler ve GitHub Release yayınlar
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+
+      - name: Derle ve paketle
+        run: ./release.sh "${GITHUB_REF_NAME}"
+
+      - name: Testler (Linux)
+        run: |
+          cd server && go vet ./... && go test ./...
+          cd ../client && go test ./...
+
+      - name: Sürümleri yayınla
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/release/*
+          generate_release_notes: true
+          fail_on_unmatched_files: true
