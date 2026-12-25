@@ -19,7 +19,9 @@ jobs:
         run: cd server && go vet ./... && go test ./...
 
       - name: Client — vet + test
-        run: cd client && go vet ./... && go test ./...
+        # thirdparty/* Windows-only (golang.org/x/sys/windows) — Linux testinde hariç,
+        # Windows derleme kontrolü aşağıdaki adımda yapılır.
+        run: cd client && go vet $(go list ./... | grep -v /thirdparty/) && go test $(go list ./... | grep -v /thirdparty/)
 
       - name: Windows derleme kontrolü
         run: |
