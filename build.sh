@@ -4,6 +4,8 @@ set -e; cd "$(dirname "$0")"; export CGO_ENABLED=0
 b() { (cd $1 && GOOS=$2 GOARCH=$3 go build -trimpath -ldflags="-s -w" -o ../dist/$4 .); }
 b server linux amd64 linux-amd64/gecit-server
 b server linux arm64 linux-arm64/gecit-server
+b client linux amd64 linux-amd64/gecit-client
+b client linux arm64 linux-arm64/gecit-client
 b server windows amd64 windows/gecit-server.exe
 b client windows amd64 windows/gecit-client.exe
 cp client/install.ps1 dist/windows/

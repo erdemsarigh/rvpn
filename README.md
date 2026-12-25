@@ -83,7 +83,8 @@ yanıttaki IP'lere rota ekler ve yanıtı ondan sonra döner. Sonuçları:
 
     ./build.sh
     (cd client && go test ./config)
-    sudo test/e2e.sh dist/linux-amd64/gecit-server CLIENT_LINUX_DERLEMESI
+    sudo test/e2e.sh dist/linux-amd64/gecit-server dist/linux-amd64/gecit-client
+    ./release.sh v0.1.0     # yayın paketleri: dist/release/
 
 ## Lisanslar
 
