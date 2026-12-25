@@ -1,0 +1,12 @@
+dist/
+*.exe
+*.dll
+*.log
+*.zip
+
+# Özel anahtar içerir, asla commit edilmemeli
+*.conf
+/*.json
+server.json
+client.json
+*-status.json
