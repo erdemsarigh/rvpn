@@ -6,7 +6,7 @@ WireGuard'dır (Curve25519, ChaCha20-Poly1305, istemci başına ek ön paylaşı
 | Parça | Platform | Durum |
 |---|---|---|
 | `server/` | Linux, Windows | Linux'ta uçtan uca test edildi; Windows derlemesi Wine altında denendi |
-| `client/` | Windows 10/11 x64 | Derlendi; **gerçek Windows'ta henüz denenmedi** |
+| `client/` | Windows 10/11 x64 | Arayüz Wine altında denendi; tünel **gerçek Windows'ta henüz denenmedi** |
 | `client/` | Linux | Deneysel (yalnızca `run`, kill switch yok) |
 | iOS, Android, macOS | | Resmî WireGuard uygulaması + üretilen `.conf` dosyası |
 
@@ -31,21 +31,25 @@ Windows (yönetici PowerShell): aynı komutlar, `.\gecit-server.exe` ile.
 
 ## 2. Windows client
 
-Yönetici PowerShell'de, `gecit-client.exe` ile `install.ps1` aynı klasördeyken:
+Zip'i bir klasöre açın, `gecit-ui.exe`'yi çalıştırın, **Kur ve bağlan**'a basıp `laptop.json` dosyasını seçin.
+Program Wintun sürücüsünü wintun.net'ten indirip SHA-256 ile doğrular, `C:\Program Files\Gecit Client` altına kurulur,
+Başlat menüsüne "Gecit VPN" kısayolunu ekler ve bağlanır. İnternetsiz kurulum için `wintun-0.14.1.zip`'i
+programın yanına koyun.
+
+- Pencere durumu gösterir, bağlanıp keser ve yönlendirme kurallarını düzenler. Değişiklikler **Uygula** ile geçerli olur.
+- Kapatınca sistem tepsisine iner: yeşil bağlı, turuncu bağlanıyor, gri kapalı.
+- VPN bir Windows servisidir; arayüz kapalıyken de çalışır. Arayüz her açılışta yönetici onayı (UAC) ister.
+
+Komut satırı (yönetici PowerShell):
 
     powershell -ExecutionPolicy Bypass -File .\install.ps1 -Config .\laptop.json
-
-Betik `wintun.dll`'i resmî siteden indirip SHA-256 ile doğrular, client'ı `C:\Program Files\Gecit Client` altına
-servis olarak kurar. Sonrası (`cd "C:\Program Files\Gecit Client"`):
-
+    cd "C:\Program Files\Gecit Client"
     .\gecit-client.exe status
     .\gecit-client.exe mode split
     .\gecit-client.exe add 10.0.0.0/8 1.2.3.4 ornek.com
     .\gecit-client.exe remove 1.2.3.4
     .\gecit-client.exe mode full
     .\gecit-client.exe stop | start | uninstall
-
-Değişiklikler çalışan servise hemen uygulanır.
 
 ## Yönlendirme
 
@@ -69,6 +73,7 @@ yanıttaki IP'lere rota ekler ve yanıtı ondan sonra döner. Sonuçları:
   forwarding ve iptables/NetNat gerekmez; root yetkisi de yalnızca kurulum ve ayar dosyası içindir.
 - Client'ta işletim sistemine özgü kod `client/engine/platform_*.go` dosyalarındadır; `config`, `dnsproxy` ve
   `engine.go` ortaktır.
+- Arayüz (`client/ui`) tüneli kurmaz; `client/svcctl` ile servisi yönetir, durumu `client-status.json`'dan okur.
 
 ## Sınırlar
 
@@ -82,11 +87,11 @@ yanıttaki IP'lere rota ekler ve yanıtı ondan sonra döner. Sonuçları:
 ## Derleme ve test
 
     ./build.sh
-    (cd client && go test ./config)
+    (cd client && go test ./config ./ui)
     sudo test/e2e.sh dist/linux-amd64/gecit-server dist/linux-amd64/gecit-client
-    ./release.sh v0.1.0     # yayın paketleri: dist/release/
+    ./release.sh v0.2.0     # yayın paketleri: dist/release/
 
 ## Lisanslar
 
-wireguard-go, wireguard-windows (MIT), gVisor (Apache-2.0), golang.org/x (BSD), go-qrcode (MIT). Wintun kendi lisansıyla
+wireguard-go, wireguard-windows (MIT), walk ve win (BSD), gVisor (Apache-2.0), golang.org/x (BSD), go-qrcode (MIT). Wintun kendi lisansıyla
 ayrıca indirilir.

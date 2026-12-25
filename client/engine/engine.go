@@ -25,6 +25,7 @@ import (
 
 	"gecit/client/config"
 	"gecit/client/dnsproxy"
+	"gecit/client/status"
 )
 
 type platform interface {
@@ -38,18 +39,6 @@ type platform interface {
 	setDNS(server netip.Addr, r config.Rules, killSwitch bool) error
 	addRoute(p netip.Prefix) error
 	close()
-}
-
-type Status struct {
-	Updated       time.Time `json:"updated"`
-	Mode          string    `json:"mode"`
-	Endpoint      string    `json:"endpoint"`
-	Address       string    `json:"address"`
-	KillSwitch    bool      `json:"kill_switch"`
-	LastHandshake time.Time `json:"last_handshake"`
-	RX            uint64    `json:"rx"`
-	TX            uint64    `json:"tx"`
-	DomainRoutes  int       `json:"domain_routes"`
 }
 
 type Options struct {
@@ -142,7 +131,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options) error {
 	log.Printf("Tünel hazır: %s -> %s, mod=%s, %d rota, %d alan adı, kill switch=%v",
 		cfg.Address, endpoint, cfg.Routing.Mode, len(rules.Prefixes), len(rules.Domains), kill)
 
-	st := Status{Mode: cfg.Routing.Mode, Endpoint: endpoint.String(), Address: cfg.Address.String(), KillSwitch: kill}
+	st := status.Status{Mode: cfg.Routing.Mode, Endpoint: endpoint.String(), Address: cfg.Address.String(), KillSwitch: kill}
 	if opt.StatusFile != "" {
 		defer os.Remove(opt.StatusFile)
 	}
@@ -152,7 +141,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options) error {
 	for {
 		readStats(dev, &st)
 		st.DomainRoutes = dr.count()
-		if up := time.Since(st.LastHandshake) < 3*time.Minute; up != connected {
+		if up := st.Connected(); up != connected {
 			connected = up
 			log.Printf("Server bağlantısı: %v", map[bool]string{true: "kuruldu", false: "koptu, yeniden deneniyor"}[up])
 		}
@@ -248,7 +237,7 @@ func retry(ctx context.Context, limit time.Duration, f func() error) error {
 	}
 }
 
-func readStats(dev *device.Device, st *Status) {
+func readStats(dev *device.Device, st *status.Status) {
 	raw, err := dev.IpcGet()
 	if err != nil {
 		return

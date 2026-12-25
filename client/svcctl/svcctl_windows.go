@@ -1,4 +1,5 @@
-package main
+// Package svcctl, client servisini kurar ve yönetir.
+package svcctl
 
 import (
 	"context"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -22,7 +24,7 @@ const serviceName = "GecitClient"
 
 // Program Files: normal kullanıcılar yazamaz, dolayısıyla SYSTEM olarak
 // çalışan exe/dll ya da ayar değiştirilerek yetki yükseltilemez.
-func installDir() string {
+func InstallDir() string {
 	d, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0)
 	if err != nil {
 		d = `C:\Program Files`
@@ -30,7 +32,7 @@ func installDir() string {
 	return filepath.Join(d, "Gecit Client")
 }
 
-func defaultConfig() string { return filepath.Join(installDir(), "client.json") }
+func DefaultConfig() string { return filepath.Join(InstallDir(), "client.json") }
 
 type service struct {
 	cfg *config.Config
@@ -64,12 +66,12 @@ func (s *service) Execute(_ []string, req <-chan svc.ChangeRequest, st chan<- sv
 	}
 }
 
-func runAsService(path string, c *config.Config, opt engine.Options) (bool, error) {
+func RunAsService(path string, c *config.Config, opt engine.Options) (bool, error) {
 	is, err := svc.IsWindowsService()
 	if err != nil || !is {
 		return false, nil
 	}
-	lp := filepath.Join(filepath.Dir(path), "client.log")
+	lp := LogPath(path)
 	if fi, err := os.Stat(lp); err == nil && fi.Size() > 5<<20 {
 		os.Rename(lp, lp+".old")
 	}
@@ -102,7 +104,7 @@ func open() (*mgr.Mgr, *mgr.Service, error) {
 	return m, s, nil
 }
 
-func startService() error {
+func Start() error {
 	m, s, err := open()
 	if err != nil {
 		return err
@@ -112,11 +114,10 @@ func startService() error {
 	if err := s.Start(); err != nil && !errors.Is(err, windows.ERROR_SERVICE_ALREADY_RUNNING) {
 		return err
 	}
-	fmt.Println("Başlatıldı. Durum için: gecit-client status")
 	return nil
 }
 
-func stopService() error {
+func Stop() error {
 	m, s, err := open()
 	if err != nil {
 		return err
@@ -143,31 +144,112 @@ func stopAndWait(s *mgr.Service) error {
 	return errors.New("servis 30 saniyede durmadı")
 }
 
-func applyIfRunning() error {
-	m, err := mgr.Connect()
+// ApplyIfRunning, servis çalışıyorsa yeni ayarla yeniden başlatır.
+func ApplyIfRunning() (bool, error) {
+	if q, err := Query(); err != nil || q.State == NotInstalled || q.State == Stopped {
+		return false, nil
+	}
+	m, s, err := open()
 	if err != nil {
-		return nil
+		return false, err
+	}
+	defer m.Disconnect()
+	defer s.Close()
+	if err := stopAndWait(s); err != nil {
+		return false, err
+	}
+	return true, s.Start()
+}
+
+type State int
+
+const (
+	NotInstalled State = iota
+	Stopped
+	Running
+)
+
+type Info struct {
+	State     State
+	AutoStart bool
+}
+
+// Query servisin durumunu verir; kurulu olmaması hata değildir.
+func Query() (Info, error) {
+	m, err := connect()
+	if err != nil {
+		return Info{}, err
 	}
 	defer m.Disconnect()
 	s, err := m.OpenService(serviceName)
-	if err != nil {
-		return nil
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return Info{}, nil
+	} else if err != nil {
+		return Info{}, err
 	}
 	defer s.Close()
-	if q, err := s.Query(); err != nil || q.State == svc.Stopped {
-		return nil
+	q, err := s.Query()
+	if err != nil {
+		return Info{}, err
 	}
-	if err := stopAndWait(s); err != nil {
+	i := Info{State: Running}
+	if q.State == svc.Stopped {
+		i.State = Stopped
+	}
+	t, err := startType(s)
+	if err != nil {
+		return Info{}, err
+	}
+	i.AutoStart = t == mgr.StartAutomatic
+	return i, nil
+}
+
+// SetAutoStart, Windows açılışında bağlanmayı açar ya da kapatır.
+func SetAutoStart(on bool) error {
+	m, s, err := open()
+	if err != nil {
 		return err
 	}
-	if err := s.Start(); err != nil {
-		return err
+	defer m.Disconnect()
+	defer s.Close()
+	t := uint32(mgr.StartManual)
+	if on {
+		t = mgr.StartAutomatic
 	}
-	fmt.Println("Değişiklik uygulandı.")
+	// Yalnızca başlangıç türü değişir; diğer servis ayarlarına dokunulmaz.
+	const keep = windows.SERVICE_NO_CHANGE
+	if err := windows.ChangeServiceConfig(s.Handle, keep, t, keep, nil, nil, nil, nil, nil, nil, nil); err != nil {
+		return fmt.Errorf("başlangıç ayarı değiştirilemedi: %w", err)
+	}
 	return nil
 }
 
-func installService(cfg string) error {
+func startType(s *mgr.Service) (uint32, error) {
+	n := uint32(1024)
+	for {
+		b := make([]byte, n)
+		c := (*windows.QUERY_SERVICE_CONFIG)(unsafe.Pointer(&b[0]))
+		err := windows.QueryServiceConfig(s.Handle, c, n, &n)
+		if err == nil {
+			return c.StartType, nil
+		}
+		if !errors.Is(err, windows.ERROR_INSUFFICIENT_BUFFER) || int(n) <= len(b) {
+			return 0, err
+		}
+	}
+}
+
+// LogPath servisin günlük dosyasıdır.
+func LogPath(cfg string) string { return filepath.Join(filepath.Dir(cfg), "client.log") }
+
+const (
+	clientExe = "gecit-client.exe"
+	uiExe     = "gecit-ui.exe"
+)
+
+// Install, çalışan exe'nin klasöründeki programları Program Files'a kopyalar,
+// Wintun'u hazırlar, servisi kurup başlatır. İlerleme progress ile bildirilir.
+func Install(cfg string, progress func(string)) error {
 	cfg, err := filepath.Abs(cfg)
 	if err != nil {
 		return err
@@ -176,46 +258,62 @@ func installService(cfg string) error {
 	if err != nil {
 		return err
 	}
+	src, dir := filepath.Dir(exe), InstallDir()
+	if _, err := os.Stat(filepath.Join(src, clientExe)); err != nil {
+		return fmt.Errorf("%s bu programla aynı klasörde olmalı", clientExe)
+	}
 	m, err := connect()
 	if err != nil {
 		return err
 	}
 	defer m.Disconnect()
-	dir := installDir()
-	dll := filepath.Join(filepath.Dir(exe), "wintun.dll")
-	if _, err := os.Stat(dll); err != nil {
-		return errors.New("wintun.dll bulunamadı; install.ps1 kullanın ya da wintun.net'ten indirip exe'nin yanına koyun")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	// İndirme gerekirse eski servisi durdurmadan önce yapılsın.
+	if err := ensureWintun(src, dir, progress); err != nil {
+		return err
+	}
+	progress("Servis kuruluyor...")
+	auto := uint32(mgr.StartAutomatic)
+	if q, err := Query(); err == nil && q.State != NotInstalled && !q.AutoStart {
+		auto = mgr.StartManual // güncellemede kullanıcının seçimini koru
 	}
 	if err := removeService(m); err != nil {
 		return err
 	}
-	dst := filepath.Join(dir, "gecit-client.exe")
-	if err := copyFile(exe, dst); err != nil {
-		return err
+	for _, n := range []string{clientExe, uiExe} {
+		from := filepath.Join(src, n)
+		if _, err := os.Stat(from); err != nil && n == uiExe {
+			continue // yalnızca CLI ile kurulum
+		}
+		if err := copyFile(from, filepath.Join(dir, n)); err != nil {
+			return fmt.Errorf("%s kopyalanamadı: %w", n, err)
+		}
 	}
-	if err := copyFile(dll, filepath.Join(dir, "wintun.dll")); err != nil {
-		return err
-	}
-	s, err := m.CreateService(serviceName, dst, mgr.Config{
-		StartType: mgr.StartAutomatic, DisplayName: "Geçit VPN Client",
+	s, err := m.CreateService(serviceName, filepath.Join(dir, clientExe), mgr.Config{
+		StartType: auto, DisplayName: "Geçit VPN Client",
 		Dependencies: []string{"Nsi", "Tcpip"},
 		// Kill switch filtreleri yalnızca bu servisin SID'ine izin verir.
 		SidType: windows.SERVICE_SID_TYPE_UNRESTRICTED,
 	}, "run", "-config", cfg)
 	if err != nil {
-		return err
+		return fmt.Errorf("servis oluşturulamadı: %w", err)
 	}
 	defer s.Close()
 	s.SetRecoveryActions([]mgr.RecoveryAction{{Type: mgr.ServiceRestart, Delay: 2 * time.Second}}, 86400)
 	s.SetRecoveryActionsOnNonCrashFailures(true)
-	if err := s.Start(); err != nil {
-		return err
+	if err := makeShortcut(filepath.Join(dir, uiExe)); err != nil {
+		progress(fmt.Sprintf("Uyarı: Başlat menüsü kısayolu oluşturulamadı: %v", err))
 	}
-	fmt.Printf("Kuruldu ve başlatıldı.\nGünlük: %s\n", filepath.Join(filepath.Dir(cfg), "client.log"))
+	if err := s.Start(); err != nil {
+		return fmt.Errorf("servis kuruldu ama başlatılamadı: %w", err)
+	}
 	return nil
 }
 
-func uninstallService() error {
+// Uninstall servisi ve kısayolu kaldırır; ayar dosyası yerinde kalır.
+func Uninstall() error {
 	m, err := connect()
 	if err != nil {
 		return err
@@ -224,11 +322,10 @@ func uninstallService() error {
 	if err := removeService(m); err != nil {
 		return err
 	}
-	if err := engine.Cleanup(); err != nil {
-		return err
+	if p, err := shortcutPath(); err == nil {
+		os.Remove(p)
 	}
-	fmt.Println("Servis kaldırıldı. Ayar dosyası yerinde duruyor:", defaultConfig())
-	return nil
+	return engine.Cleanup()
 }
 
 func removeService(m *mgr.Mgr) error {
@@ -268,6 +365,13 @@ func copyFile(src, dst string) error {
 	}
 	defer in.Close()
 	out, err := os.Create(dst)
+	if err != nil {
+		// Çalışan bir exe'nin üzerine yazılamaz ama adı değiştirilebilir.
+		os.Remove(dst + ".old")
+		if os.Rename(dst, dst+".old") == nil {
+			out, err = os.Create(dst)
+		}
+	}
 	if err != nil {
 		return err
 	}

@@ -3,13 +3,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -17,6 +15,8 @@ import (
 
 	"gecit/client/config"
 	"gecit/client/engine"
+	"gecit/client/status"
+	"gecit/client/svcctl"
 )
 
 const usage = `Geçit VPN client (yönetici olarak çalıştırın)
@@ -44,7 +44,7 @@ Tüm komutlar -config DOSYA kabul eder. Varsayılan: `
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println(usage + defaultConfig())
+		fmt.Println(usage + svcctl.DefaultConfig())
 		os.Exit(2)
 	}
 	if err := dispatch(os.Args[1], os.Args[2:]); err != nil {
@@ -53,11 +53,25 @@ func main() {
 	}
 }
 
-func statusPath(cfg string) string { return filepath.Join(filepath.Dir(cfg), "client-status.json") }
+func start() error {
+	if err := svcctl.Start(); err != nil {
+		return err
+	}
+	fmt.Println("Başlatıldı. Durum için: gecit-client status")
+	return nil
+}
+
+func apply() error {
+	done, err := svcctl.ApplyIfRunning()
+	if done && err == nil {
+		fmt.Println("Değişiklik uygulandı.")
+	}
+	return err
+}
 
 func dispatch(cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-	path := fs.String("config", defaultConfig(), "ayar dosyası")
+	path := fs.String("config", svcctl.DefaultConfig(), "ayar dosyası")
 	verbose := fs.Bool("v", false, "ayrıntılı günlük")
 	fs.Parse(args)
 	args = fs.Args()
@@ -75,14 +89,14 @@ func dispatch(cmd string, args []string) error {
 			return err
 		}
 		fmt.Printf("Ayar yüklendi: %s\n%s özel anahtar içeriyor; artık silebilirsiniz.\n", *path, args[0])
-		return applyIfRunning()
+		return apply()
 	case "run":
 		c, err := config.Load(*path)
 		if err != nil {
 			return err
 		}
-		opt := engine.Options{StatusFile: statusPath(*path), Verbose: *verbose}
-		if handled, err := runAsService(*path, c, opt); handled {
+		opt := engine.Options{StatusFile: status.Path(*path), Verbose: *verbose}
+		if handled, err := svcctl.RunAsService(*path, c, opt); handled {
 			return err
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -92,18 +106,26 @@ func dispatch(cmd string, args []string) error {
 		if _, err := config.Load(*path); err != nil {
 			return fmt.Errorf("önce import çalıştırın: %w", err)
 		}
-		return installService(*path)
-	case "uninstall":
-		return uninstallService()
-	case "start":
-		return startService()
-	case "stop":
-		return stopService()
-	case "restart":
-		if err := stopService(); err != nil {
+		if err := svcctl.Install(*path, func(m string) { fmt.Println(m) }); err != nil {
 			return err
 		}
-		return startService()
+		fmt.Println("Kuruldu ve başlatıldı. Durum için: gecit-client status")
+		return nil
+	case "uninstall":
+		if err := svcctl.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("Servis kaldırıldı. Ayar dosyası yerinde duruyor:", *path)
+		return nil
+	case "start":
+		return start()
+	case "stop":
+		return svcctl.Stop()
+	case "restart":
+		if err := svcctl.Stop(); err != nil {
+			return err
+		}
+		return start()
 	case "status":
 		return showStatus(*path)
 	case "cleanup":
@@ -145,7 +167,7 @@ func dispatch(cmd string, args []string) error {
 	case "bypass-remove":
 		err = edit(&r.Bypass, args, false)
 	default:
-		return fmt.Errorf("bilinmeyen komut %q\n\n%s%s", cmd, usage, defaultConfig())
+		return fmt.Errorf("bilinmeyen komut %q\n\n%s%s", cmd, usage, svcctl.DefaultConfig())
 	}
 	if err != nil {
 		return err
@@ -156,35 +178,23 @@ func dispatch(cmd string, args []string) error {
 	if err := show(c); err != nil {
 		return err
 	}
-	return applyIfRunning()
-}
-
-func normalize(s string) (string, error) {
-	p, d, err := config.ParseTarget(s)
-	if d != "" || err != nil {
-		return d, err
-	}
-	return strings.TrimSuffix(p.String(), "/32"), nil
+	return apply()
 }
 
 func edit(list *[]string, args []string, add bool) error {
 	if len(args) == 0 {
 		return errors.New("en az bir hedef verin")
 	}
+	op := config.Remove
+	if add {
+		op = config.Add
+	}
 	for _, a := range args {
-		n, err := normalize(a)
+		l, err := op(*list, a)
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(*list, func(x string) bool { m, _ := normalize(x); return m == n })
-		switch {
-		case add && i < 0:
-			*list = append(*list, n)
-		case !add && i < 0:
-			return fmt.Errorf("listede yok: %s", n)
-		case !add:
-			*list = slices.Delete(*list, i, i+1)
-		}
+		*list = l
 	}
 	return nil
 }
@@ -210,14 +220,13 @@ func show(c *config.Config) error {
 }
 
 func showStatus(path string) error {
-	b, err := os.ReadFile(statusPath(path))
-	var s engine.Status
-	if err != nil || json.Unmarshal(b, &s) != nil || time.Since(s.Updated) > 15*time.Second {
+	s, ok := status.Read(path)
+	if !ok {
 		fmt.Println("Çalışmıyor")
 		return nil
 	}
 	state := "BAĞLI"
-	if time.Since(s.LastHandshake) > 3*time.Minute {
+	if !s.Connected() {
 		state = "BAĞLANIYOR (server'dan yanıt yok)"
 	}
 	hs := "-"

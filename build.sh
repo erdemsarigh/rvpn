@@ -8,4 +8,5 @@ b client linux amd64 linux-amd64/gecit-client
 b client linux arm64 linux-arm64/gecit-client
 b server windows amd64 windows/gecit-server.exe
 b client windows amd64 windows/gecit-client.exe
+(cd client && GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w -H windowsgui" -o ../dist/windows/gecit-ui.exe ./ui)
 cp client/install.ps1 dist/windows/

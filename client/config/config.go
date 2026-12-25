@@ -78,6 +78,41 @@ func ParseTarget(s string) (netip.Prefix, string, error) {
 	return netip.Prefix{}, d, nil
 }
 
+// Normalize kuralı listelerde saklanan tek biçime getirir.
+func Normalize(s string) (string, error) {
+	p, d, err := ParseTarget(s)
+	if d != "" || err != nil {
+		return d, err
+	}
+	return strings.TrimSuffix(p.String(), "/32"), nil
+}
+
+func indexOf(list []string, n string) int {
+	return slices.IndexFunc(list, func(x string) bool { m, _ := Normalize(x); return m == n })
+}
+
+// Add kuralı listeye ekler; zaten varsa listeyi değiştirmez.
+func Add(list []string, target string) ([]string, error) {
+	n, err := Normalize(target)
+	if err != nil || indexOf(list, n) >= 0 {
+		return list, err
+	}
+	return append(slices.Clone(list), n), nil
+}
+
+// Remove kuralı listeden çıkarır.
+func Remove(list []string, target string) ([]string, error) {
+	n, err := Normalize(target)
+	if err != nil {
+		return list, err
+	}
+	i := indexOf(list, n)
+	if i < 0 {
+		return list, fmt.Errorf("listede yok: %s", n)
+	}
+	return slices.Delete(slices.Clone(list), i, i+1), nil
+}
+
 func (c *Config) Rules() (Rules, error) {
 	r := Rules{Full: c.Routing.Mode == Full}
 	dns := netip.PrefixFrom(c.DNS, 32)
@@ -161,7 +196,7 @@ func (c *Config) Validate() error {
 	switch c.Routing.Mode {
 	case Full:
 		if c.Routing.KillSwitch && len(c.Routing.Bypass) > 0 {
-			return errors.New("kill switch tünel dışı tüm trafiği keser, bypass ile birlikte kullanılamaz (önce: killswitch off)")
+			return errors.New("kill switch tünel dışı tüm trafiği keser, tünel dışında kalacak ağlarla (bypass) birlikte kullanılamaz; önce birini kapatın")
 		}
 	case Split: // kill_switch split modunda dikkate alınmaz
 	default:

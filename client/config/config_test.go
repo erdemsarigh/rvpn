@@ -46,3 +46,19 @@ func TestSubtract(t *testing.T) {
 		t.Error("bypass yokken tek rota beklenir")
 	}
 }
+
+func TestAddRemove(t *testing.T) {
+	l, err := Add([]string{"10.0.0.0/8"}, "*.Ornek.com")
+	if err != nil || len(l) != 2 || l[1] != "ornek.com" {
+		t.Fatal(l, err)
+	}
+	if l, err = Add(l, "10.1.1.1/8"); err != nil || len(l) != 2 {
+		t.Fatal("tekrar eklendi", l, err)
+	}
+	if l, err = Remove(l, "10.0.0.0/8"); err != nil || len(l) != 1 {
+		t.Fatal(l, err)
+	}
+	if _, err = Remove(l, "1.1.1.1"); err == nil {
+		t.Fatal("olmayan kural silindi")
+	}
+}
